@@ -1,0 +1,56 @@
+# Baut den Windows-Installer (NSIS, Ein-Klick, pro Benutzer) auf einem echten Windows-Rechner und hängt ihn an das
+# Release in diesem Repo. Der Quellcode liegt im privaten Repo xNikYox/Mytic-Client-Source und wird nur für den Build
+# geholt (Secret SOURCE_READ_TOKEN: Fine-grained Token, „Contents: Read-only“, nur für Mytic-Client-Source).
+# Gestartet von scripts/release.js (gh workflow run installer.yml -f tag=vX.Y.Z -f ref=<commit>). Die Signatur (.sig)
+# erzeugt das Release-Skript danach selbst – der Signaturschlüssel liegt nicht bei GitHub.
+# Vorlage: release/public-repo/ im privaten Repo – Änderungen dort machen und hierher übertragen.
+name: Windows-Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag, z. B. v2.50.0"
+        required: true
+      ref:
+        description: "Commit im Quellcode-Repo"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Quellcode holen (privat)
+        uses: actions/checkout@v4
+        with:
+          repository: xNikYox/Mytic-Client-Source
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+      - name: Abhängigkeiten
+        working-directory: launcher
+        run: npm ci
+      - name: Installer bauen
+        working-directory: launcher
+        shell: bash
+        run: npx electron-builder --win nsis --x64 --publish never --config.win.signAndEditExecutable=true
+      - name: An das Release hängen
+        working-directory: launcher
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" dist/MyticClient-Setup-*.exe --clobber --repo "${{ github.repository }}"
+          # zusätzlich unter festem Namen: Website lädt direkt über releases/latest/download/MyticClient-Setup.exe
+          cp dist/MyticClient-Setup-*.exe dist/MyticClient-Setup.exe
+          gh release upload "$TAG" dist/MyticClient-Setup.exe --clobber --repo "${{ github.repository }}"
